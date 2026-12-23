@@ -1,0 +1,255 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  Yonetici
+  KantarPersoneli
+  KalitePersoneli
+  MuhasebePersoneli
+  DepoSorumlusu
+}
+
+enum ProducerStatus {
+  Aktif
+  Pasif
+}
+
+enum DeliveryStatus {
+  Taslak
+  TartimTamamlandi
+  KaliteBekliyor
+  KaliteOnaylandi
+  TeslimatOnaylandi
+  ItirazBekliyor
+  IptalEdildi
+}
+
+enum PaymentMethod {
+  Nakit
+  BankaTransferi
+}
+
+enum PaymentStatus {
+  Bekliyor
+  KismiOdendi
+  Tamamlandi
+  IptalEdildi
+  Duzeltildi
+}
+
+enum StockMovementType {
+  Giris
+  Cikis
+  DuzeltmeGiris
+  DuzeltmeCikis
+  IptalTersHareket
+}
+
+model User {
+  userId             Int        @id @default(autoincrement()) @map("user_id")
+  username           String     @unique @db.VarChar(50)
+  passwordHash       String     @map("password_hash") @db.VarChar(255)
+  fullName           String     @map("full_name") @db.VarChar(120)
+  role               UserRole
+  isActive           Boolean    @default(true) @map("is_active")
+  createdAt          DateTime   @default(now()) @map("created_at")
+
+  priceHistories     PriceHistory[]
+  createdDeliveries  Delivery[]      @relation("DeliveryCreatedBy")
+  approvedDeliveries Delivery[]      @relation("DeliveryApprovedBy")
+  advances           Advance[]
+  deductions         Deduction[]
+  payments           Payment[]
+  stockMovements     StockMovement[]
+  auditLogs          AuditLog[]
+
+  @@map("users")
+}
+
+model Producer {
+  producerId  Int            @id @default(autoincrement()) @map("producer_id")
+  nationalId  String         @unique @map("national_id") @db.VarChar(20)
+  firstName   String         @map("first_name") @db.VarChar(80)
+  lastName    String         @map("last_name") @db.VarChar(80)
+  phone       String         @db.VarChar(30)
+  address     String?        @db.VarChar(250)
+  bankAccount String?        @map("bank_account") @db.VarChar(64)
+  status      ProducerStatus @default(Aktif)
+  createdAt   DateTime       @default(now()) @map("created_at")
+
+  deliveries Delivery[]
+  advances   Advance[]
+  deductions Deduction[]
+  payments   Payment[]
+
+  @@map("producers")
+}
+
+model QualityClass {
+  qualityId   Int     @id @default(autoincrement()) @map("quality_id")
+  qualityName String  @unique @map("quality_name") @db.VarChar(80)
+  description String? @db.VarChar(250)
+  isActive    Boolean @default(true) @map("is_active")
+
+  priceHistories PriceHistory[]
+  deliveries     Delivery[]
+  stockMovements StockMovement[]
+  stockBalance   StockBalance?
+
+  @@map("quality_classes")
+}
+
+model PriceHistory {
+  priceId   Int       @id @default(autoincrement()) @map("price_id")
+  qualityId Int       @map("quality_id")
+  unitPrice Decimal   @map("unit_price") @db.Decimal(18, 2)
+  validFrom DateTime  @map("valid_from")
+  validTo   DateTime? @map("valid_to")
+  createdBy Int       @map("created_by")
+
+  quality QualityClass @relation(fields: [qualityId], references: [qualityId])
+  creator User         @relation(fields: [createdBy], references: [userId])
+
+  @@index([qualityId, validFrom(sort: Desc)])
+  @@map("price_history")
+}
+
+model Delivery {
+  deliveryId   Int            @id @default(autoincrement()) @map("delivery_id")
+  producerId   Int            @map("producer_id")
+  deliveryDate DateTime       @default(now()) @map("delivery_date")
+  grossWeight  Decimal        @map("gross_weight") @db.Decimal(18, 3)
+  tareWeight   Decimal        @map("tare_weight") @db.Decimal(18, 3)
+  netWeight    Decimal        @map("net_weight") @db.Decimal(18, 3)
+  qualityId    Int?           @map("quality_id")
+  unitPrice    Decimal?       @map("unit_price") @db.Decimal(18, 2)
+  totalAmount  Decimal        @default(0) @map("total_amount") @db.Decimal(18, 2)
+  status       DeliveryStatus @default(Taslak)
+  stockPosted  Boolean        @default(false) @map("stock_posted")
+  cancelReason String?        @map("cancel_reason") @db.VarChar(400)
+  createdBy    Int            @map("created_by")
+  approvedBy   Int?           @map("approved_by")
+  approvedAt   DateTime?      @map("approved_at")
+
+  producer       Producer        @relation(fields: [producerId], references: [producerId])
+  quality        QualityClass?   @relation(fields: [qualityId], references: [qualityId])
+  creator        User            @relation("DeliveryCreatedBy", fields: [createdBy], references: [userId])
+  approver       User?           @relation("DeliveryApprovedBy", fields: [approvedBy], references: [userId])
+  stockMovements StockMovement[]
+
+  @@index([producerId, deliveryDate(sort: Desc)])
+  @@map("deliveries")
+}
+
+model Advance {
+  advanceId           Int      @id @default(autoincrement()) @map("advance_id")
+  producerId          Int      @map("producer_id")
+  amount              Decimal  @db.Decimal(18, 2)
+  transactionDate     DateTime @default(now()) @map("transaction_date")
+  description         String   @db.VarChar(300)
+  isReversed          Boolean  @default(false) @map("is_reversed")
+  reversedByAdvanceId Int?     @unique @map("reversed_by_advance_id")
+  createdBy           Int      @map("created_by")
+
+  producer        Producer @relation(fields: [producerId], references: [producerId])
+  creator         User     @relation(fields: [createdBy], references: [userId])
+  reversedBy      Advance? @relation("AdvanceReversal", fields: [reversedByAdvanceId], references: [advanceId])
+  reversesAdvance Advance? @relation("AdvanceReversal")
+
+  @@map("advances")
+}
+
+model Deduction {
+  deductionId           Int      @id @default(autoincrement()) @map("deduction_id")
+  producerId            Int      @map("producer_id")
+  amount                Decimal  @db.Decimal(18, 2)
+  reason                String   @db.VarChar(300)
+  transactionDate       DateTime @default(now()) @map("transaction_date")
+  isReversed            Boolean  @default(false) @map("is_reversed")
+  reversedByDeductionId Int?     @unique @map("reversed_by_deduction_id")
+  createdBy             Int      @map("created_by")
+
+  producer          Producer   @relation(fields: [producerId], references: [producerId])
+  creator           User       @relation(fields: [createdBy], references: [userId])
+  reversedBy        Deduction? @relation("DeductionReversal", fields: [reversedByDeductionId], references: [deductionId])
+  reversesDeduction Deduction? @relation("DeductionReversal")
+
+  @@map("deductions")
+}
+
+model Payment {
+  paymentId        Int           @id @default(autoincrement()) @map("payment_id")
+  producerId       Int           @map("producer_id")
+  amount           Decimal       @db.Decimal(18, 2)
+  paymentMethod    PaymentMethod @map("payment_method")
+  paymentDate      DateTime      @default(now()) @map("payment_date")
+  referenceNumber  String?       @map("reference_number") @db.VarChar(100)
+  status           PaymentStatus @default(Bekliyor)
+  correctionReason String?       @map("correction_reason") @db.VarChar(400)
+  parentPaymentId  Int?          @map("parent_payment_id")
+  createdBy        Int           @map("created_by")
+
+  producer      Producer  @relation(fields: [producerId], references: [producerId])
+  creator       User      @relation(fields: [createdBy], references: [userId])
+  parentPayment Payment?  @relation("PaymentCorrection", fields: [parentPaymentId], references: [paymentId])
+  corrections   Payment[] @relation("PaymentCorrection")
+
+  @@index([producerId, paymentDate(sort: Desc)])
+  @@map("payments")
+}
+
+model StockMovement {
+  movementId           Int               @id @default(autoincrement()) @map("movement_id")
+  deliveryId           Int?              @map("delivery_id")
+  qualityId            Int               @map("quality_id")
+  movementType         StockMovementType @map("movement_type")
+  quantity             Decimal           @db.Decimal(18, 3)
+  movementDate         DateTime          @default(now()) @map("movement_date")
+  description          String?           @db.VarChar(300)
+  reason               String?           @db.VarChar(400)
+  reversalOfMovementId Int?              @map("reversal_of_movement_id")
+  createdBy            Int               @map("created_by")
+
+  delivery          Delivery?       @relation(fields: [deliveryId], references: [deliveryId])
+  quality           QualityClass    @relation(fields: [qualityId], references: [qualityId])
+  creator           User            @relation(fields: [createdBy], references: [userId])
+  reversalOf        StockMovement?  @relation("StockReversal", fields: [reversalOfMovementId], references: [movementId])
+  reversedMovements StockMovement[] @relation("StockReversal")
+
+  @@index([qualityId, movementDate(sort: Desc)])
+  @@index([deliveryId, movementType])
+  @@map("stock_movements")
+}
+
+model StockBalance {
+  qualityId         Int      @id @map("quality_id")
+  availableQuantity Decimal  @default(0) @map("available_quantity") @db.Decimal(18, 3)
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  quality QualityClass @relation(fields: [qualityId], references: [qualityId])
+
+  @@map("stock_balances")
+}
+
+model AuditLog {
+  logId      BigInt   @id @default(autoincrement()) @map("log_id")
+  userId     Int      @map("user_id")
+  action     String   @db.VarChar(80)
+  entityName String   @map("entity_name") @db.VarChar(80)
+  entityId   String   @map("entity_id") @db.VarChar(80)
+  reason     String?  @db.VarChar(400)
+  oldValue   String?  @map("old_value") @db.Text
+  newValue   String?  @map("new_value") @db.Text
+  actionDate DateTime @default(now()) @map("action_date")
+
+  user User @relation(fields: [userId], references: [userId])
+
+  @@index([entityName, entityId, actionDate(sort: Desc)])
+  @@map("audit_logs")
+}
